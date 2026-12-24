@@ -153,9 +153,8 @@ internal static class VrchatBlendShapeRepair
 
     private static int NormalizeRepeatedBlendShapeNames(MeshX mesh)
     {
-        var snapshots = new List<BlendShapeSnapshot>(mesh.BlendShapeCount);
+        var changes = new List<(int Index, BlendShape Shape, string Name)>();
         var used = new HashSet<string>(StringComparer.Ordinal);
-        int renamed = 0;
         for (int i = 0; i < mesh.BlendShapeCount; i++)
         {
             BlendShape shape = mesh.GetBlendShape(i);
@@ -166,25 +165,39 @@ internal static class VrchatBlendShapeRepair
             }
             if (!string.Equals(shape.Name, normalized, StringComparison.Ordinal))
             {
-                renamed++;
+                changes.Add((i, shape, normalized));
             }
-            snapshots.Add(BlendShapeSnapshot.Capture(shape, normalized));
         }
 
-        if (renamed == 0)
+        // Free all old names first, since a normalized name can belong to a later shape.
+        foreach (var change in changes)
         {
-            return 0;
+            mesh.RemoveBlendShape(change.Shape);
         }
-
-        while (mesh.BlendShapeCount > 0)
+        foreach ((int index, BlendShape source, string name) in changes)
         {
-            mesh.RemoveBlendShape(mesh.BlendShapeCount - 1);
+            DenseBlendShape shape = mesh.InsertDenseBlendshapeAt(name, index);
+            shape.HasNormals = source.HasNormals;
+            shape.HasTangents = source.HasTangents;
+            foreach (BlendShapeFrame frame in source.Frames)
+            {
+                DenseBlendShapeFrame target = shape.AddFrame(frame.Weight);
+                frame.FillDensePositionBuffer(target.RawPositions);
+                if (source.HasNormals)
+                {
+                    frame.FillDenseNormalsBuffer(target.RawNormals);
+                }
+                if (source.HasTangents)
+                {
+                    frame.FillDenseTangentsBuffer(target.RawTangents);
+                }
+            }
+            if (source is SparseBlendShape)
+            {
+                shape.ConvertToSparseIfEfficient();
+            }
         }
-        foreach (BlendShapeSnapshot snapshot in snapshots)
-        {
-            snapshot.Restore(mesh);
-        }
-        return renamed;
+        return changes.Count;
     }
 
     private static int MaxReferencedBlendShapeIndex(VrchatAvatar avatar, string rendererName)
@@ -265,100 +278,10 @@ internal static class VrchatBlendShapeRepair
             {
                 return -1;
             }
-            mesh.InsertBlendshapeAt(expectedName, expectedIndex).AddFrame(1f);
+            mesh.InsertDenseBlendshapeAt(expectedName, expectedIndex).AddFrame(1f);
             inserted++;
             current++;
         }
         return inserted;
-    }
-
-    private sealed class BlendShapeSnapshot
-    {
-        private readonly string _name;
-        private readonly bool _hasNormals;
-        private readonly bool _hasTangents;
-        private readonly List<FrameSnapshot> _frames = new();
-
-        private BlendShapeSnapshot(string name, bool hasNormals, bool hasTangents)
-        {
-            _name = name;
-            _hasNormals = hasNormals;
-            _hasTangents = hasTangents;
-        }
-
-        public static BlendShapeSnapshot Capture(BlendShape shape, string name)
-        {
-            var snapshot = new BlendShapeSnapshot(name, shape.HasNormals, shape.HasTangents);
-            foreach (BlendShapeFrame frame in shape.Frames)
-            {
-                snapshot._frames.Add(FrameSnapshot.Capture(frame, shape.HasNormals, shape.HasTangents));
-            }
-            return snapshot;
-        }
-
-        public void Restore(MeshX mesh)
-        {
-            BlendShape shape = mesh.AddBlendShape(_name);
-            shape.HasNormals = _hasNormals;
-            shape.HasTangents = _hasTangents;
-            foreach (FrameSnapshot frame in _frames)
-            {
-                frame.Restore(shape);
-            }
-        }
-    }
-
-    private sealed class FrameSnapshot
-    {
-        private readonly float _weight;
-        private readonly Elements.Core.float3[] _positions;
-        private readonly Elements.Core.float3[] _normals;
-        private readonly Elements.Core.float3[] _tangents;
-
-        private FrameSnapshot(
-            float weight,
-            Elements.Core.float3[] positions,
-            Elements.Core.float3[] normals,
-            Elements.Core.float3[] tangents)
-        {
-            _weight = weight;
-            _positions = positions;
-            _normals = normals;
-            _tangents = tangents;
-        }
-
-        public static FrameSnapshot Capture(BlendShapeFrame frame, bool hasNormals, bool hasTangents)
-        {
-            return new FrameSnapshot(
-                frame.Weight,
-                Copy(frame.RawPositions),
-                hasNormals ? Copy(frame.RawNormals) : null,
-                hasTangents ? Copy(frame.RawTangents) : null);
-        }
-
-        public void Restore(BlendShape shape)
-        {
-            BlendShapeFrame frame = shape.AddFrame(_weight);
-            Array.Copy(_positions, frame.RawPositions, _positions.Length);
-            if (_normals != null)
-            {
-                Array.Copy(_normals, frame.RawNormals, _normals.Length);
-            }
-            if (_tangents != null)
-            {
-                Array.Copy(_tangents, frame.RawTangents, _tangents.Length);
-            }
-        }
-
-        private static Elements.Core.float3[] Copy(Elements.Core.float3[] source)
-        {
-            if (source == null)
-            {
-                return null;
-            }
-            var copy = new Elements.Core.float3[source.Length];
-            Array.Copy(source, copy, source.Length);
-            return copy;
-        }
     }
 }

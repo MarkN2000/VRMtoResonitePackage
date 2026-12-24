@@ -91,7 +91,7 @@ FirstPerson 用の複製メッシュや Invisible Material も同じ規則で整
 - Windows + [.NET 11 デスクトップ ランタイム (x64)](https://dotnet.microsoft.com/download/dotnet/11.0)
 - **Resonite がインストールされていること**
 
-対象バージョンは Resonite **2026.11.25.1420** です。
+対象バージョンは Resonite **2026.12.17.1160** です。
 
 ## 使い方
 
